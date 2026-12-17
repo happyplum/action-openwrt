@@ -60,6 +60,15 @@ class VlanTableTests(unittest.TestCase):
     def test_permanent_busy_after_command_unlocks_without_reading(self):
         self.run_case("post-timeout")
 
+    def test_identical_writes_both_issue_commands_and_wait(self):
+        self.run_case("repeat-write")
+
+    def test_write_timeout_is_propagated(self):
+        self.run_case("write-timeout")
+
+    def test_first_status_read_error_is_not_swallowed(self):
+        self.run_case("status-error")
+
 
 if __name__ == "__main__":
     unittest.main()

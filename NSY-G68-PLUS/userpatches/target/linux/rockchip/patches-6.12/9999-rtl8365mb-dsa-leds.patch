@@ -146,9 +146,9 @@
  static void rtl8365mb_stats_setup(struct realtek_priv *priv)
  {
  	struct rtl8365mb *mb = priv->chip_data;
-@@ -3279,6 +3411,8 @@ static int rtl8365mb_setup(struct dsa_sw
- 	/* Table access mutex */
- 	mutex_init(&mb->table_lock);
+@@ -3578,6 +3710,8 @@ static int rtl8365mb_setup(struct dsa_sw
+ 	/* Start statistics counter polling */
+ 	rtl8365mb_stats_setup(priv);
  
 +	rtl8365mb_init_leds(priv);
 +

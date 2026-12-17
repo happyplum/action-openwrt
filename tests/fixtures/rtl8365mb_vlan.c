@@ -17,7 +17,9 @@ struct regmap {
     const u32 *pre, *post;
     size_t pre_len, post_len, pre_pos, post_pos;
     u32 last_status;
-    int commands, bulk_reads;
+    int commands, bulk_reads, bulk_writes;
+    u32 command;
+    bool fail_status;
 };
 struct rtl8365mb { struct mutex table_lock; };
 struct realtek_priv { struct regmap *map; struct rtl8365mb *chip_data; };
@@ -30,6 +32,10 @@ static void mutex_unlock(struct mutex *lock) { assert(lock->held); lock->held = 
 static int regmap_read(struct regmap *map, unsigned int reg, u32 *val)
 {
     assert(table_lock->held && reg == 0x0502);
+    if (map->commands && map->fail_status) {
+        map->fail_status = false;
+        return -EIO;
+    }
     const u32 *sequence = map->commands ? map->post : map->pre;
     size_t count = map->commands ? map->post_len : map->pre_len;
     size_t *position = map->commands ? &map->post_pos : &map->pre_pos;
@@ -46,12 +52,22 @@ static int regmap_write(struct regmap *map, unsigned int reg, unsigned int val)
     return 0;
 }
 
-static int regmap_update_bits(struct regmap *map, unsigned int reg,
+static int regmap_write_bits(struct regmap *map, unsigned int reg,
                               unsigned int mask, unsigned int val)
 {
     assert(table_lock->held && reg == 0x0500);
+    assert(mask == 0xf && (val == 3 || val == 11));
+    map->command = val;
     map->commands++;
     return 0;
+}
+
+static int regmap_update_bits(struct regmap *map, unsigned int reg,
+                              unsigned int mask, unsigned int val)
+{
+    if ((map->command & mask) == val)
+        return 0;
+    return regmap_write_bits(map, reg, mask, val);
 }
 
 static int regmap_bulk_read(struct regmap *map, unsigned int reg, u16 *val, size_t count)
@@ -66,8 +82,10 @@ static int regmap_bulk_read(struct regmap *map, unsigned int reg, u16 *val, size
 static int regmap_bulk_write(struct regmap *map, unsigned int reg,
                              const u16 *val, size_t count)
 {
-    assert(0 && "read transaction must not write table data");
-    return -EIO;
+    assert(table_lock->held && reg == 0x0510 && count == 3);
+    assert(!(map->last_status & 0x2000));
+    map->bulk_writes++;
+    return 0;
 }
 
 /* Only bound the mock attempts; the kernel macro owns hardware timing. */
@@ -92,7 +110,24 @@ int main(int argc, char **argv)
     int expected = 0;
     assert(argc == 2);
     table_lock = &mb.table_lock;
-    if (!strcmp(argv[1], "pre-busy")) {
+    if (!strcmp(argv[1], "repeat-write")) {
+        map.pre = busy_then_ready; map.pre_len = 3;
+        map.post = busy_then_ready; map.post_len = 3;
+        for (int i = 0; i < 2; i++)
+            assert(!rtl8365mb_table_access(&priv, RTL8365MB_TABLE_CVLAN,
+                                          RTL8365MB_TABLE_WRITE, 0, result));
+        assert(!table_lock->held && map.commands == 2 && map.bulk_writes == 2);
+        assert(map.post_pos == 5 && !map.bulk_reads);
+        return 0;
+    } else if (!strcmp(argv[1], "write-timeout")) {
+        map.post = busy;
+        assert(rtl8365mb_table_access(&priv, RTL8365MB_TABLE_CVLAN,
+                                     RTL8365MB_TABLE_WRITE, 0, result) == -ETIMEDOUT);
+        assert(!table_lock->held && map.commands == 1 && map.bulk_writes == 1);
+        return 0;
+    } else if (!strcmp(argv[1], "status-error")) {
+        map.fail_status = true; expected = -EIO;
+    } else if (!strcmp(argv[1], "pre-busy")) {
         map.pre = busy_then_ready; map.pre_len = 3;
     } else if (!strcmp(argv[1], "post-busy")) {
         map.post = busy_then_ready; map.post_len = 3;
@@ -108,9 +143,10 @@ int main(int argc, char **argv)
     assert(rtl8365mb_table_access(&priv, RTL8365MB_TABLE_CVLAN,
                                 RTL8365MB_TABLE_READ, 0, result) == expected);
     assert(!table_lock->held);
+    assert(!map.bulk_writes);
     if (expected) {
         assert(!map.bulk_reads && !memcmp(result, unchanged, sizeof(result)));
-        assert(map.commands == (!strcmp(argv[1], "post-timeout") ? 1 : 0));
+        assert(map.commands == (strcmp(argv[1], "pre-timeout") != 0));
     } else {
         assert(map.commands == 1 && map.bulk_reads == 1);
         assert(!memcmp(result, table_data, sizeof(result)));
