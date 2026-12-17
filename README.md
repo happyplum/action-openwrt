@@ -54,6 +54,49 @@ STP 写入、离桥隔离和独立端口的 VLAN 过滤重置遇到瞬时错误�
 测试命令同下文。固件网口仍需在真实设备核对链路、LAN DHCP、WAN 和 VLAN，
 自动化回归不能代替刷机后的硬件验证。
 
+### 无 TTL 时用电源灯和 RKDevTool 检查 DSA
+
+手动运行 `Build OpenWrt NSY-G68-PLUS`，选择 `SWMODE=dsa` 并勾选 `DSA_DIAG`。
+诊断包只保存在本次 Actions 运行的 `g68-dsa-diag` artifact 中，保留 3 天，不发布到 Release。
+默认构建和定时构建不装诊断服务。诊断版不改网口配置，也不会自动切换成旧 switch 模式。
+
+1. 先将原配置和可恢复的固件保存在电脑上。使用包内的 ext4 镜像和配套的
+   `g68-dsa-diag-partition.txt`，核对 SHA256。记录的是压缩包内 `.img.gz` 文件的哈希。
+   如使用原始磁盘镜像刷机，先解压成 `.img`。下文的分区地址仅适用于该镜像的原始整盘布局。
+2. 使用默认网络配置，启动前将电脑直连 LAN，电脑设为自动获取 IP。WAN 可以不接。
+   诊断服务在用户空间启动时和约 60 秒后各采集一次，以第二次结果为准。
+   等待约一到两分钟，观察电源灯。每组之间有约 5 秒的熄灯间隔，重复 12 组后恢复原亮度。
+   电源灯已有其他触发器时不会接管。没有闪烁不能直接判断 DSA 失败。
+3. 电脑应能获取 `192.168.7.x` 地址并访问 `192.168.7.1`。逐个换到其余 LAN 口验证，再接 WAN 验证上联。
+   如能登录，可执行 `/usr/sbin/g68-dsa-diag` 获取即时状态。
+
+| 每组闪烁 | 第二次采集时的状态 |
+|---|---|
+| 1 次 | 未确认五口全部为 DSA。检查缺失接口、Realtek 驱动和上联接口 |
+| 2 次 | 五口已注册为 DSA，默认 LAN 网桥、地址或 WAN 绑定不符合预期 |
+| 3 次 | 五口已注册为 DSA，默认配置匹配，未检测到 LAN 物理链路 |
+| 4 次 | 五口已注册为 DSA，默认配置匹配，至少一个 LAN 有物理链路。仍要实测 DHCP 和收发 |
+| 5 次 | 五口已注册为 DSA，但本次采集发现端口被阻断或内部链路配置失败的日志。即使网线有载波也会提示 |
+
+**通过 USB 读回报告。** 在同一次正常启动完成采集后直接进入恢复模式，再次正常启动会刷新报告。
+在 RKDevTool 的高级功能中确认目标存储是刷入诊断版的设备。Loader 模式可尝试读取存储。
+若显示 Maskrom，需先使用该板已验证的匹配 Loader 在内存中启动，再确认可读。
+按工具的输入进制填写配套文本的 `start_lba`（起始扇区）和 `sector_count`（扇区数），单位为 512 字节。
+选择“导出镜像”，只导出第二分区。不要选择“擦除扇区”或写入操作。
+若分区布局变过、Loader 不匹配或不支持读取，请停止并保留灯号。
+参见[瑞芯微存储应用说明的高级功能页](https://www.aipaipai.wiki/pdfs/rockchip/common/nvm/rockchip-application-notes-storage-cn.pdf#page=23)。
+
+将导出的第二分区保存为 `rootfs.img`，在其所在目录用 PowerShell 和已安装 e2fsprogs 的 WSL Ubuntu 读取。
+
+```powershell
+wsl.exe -d Ubuntu --exec /usr/sbin/debugfs -R 'cat /root/g68-dsa.txt' ./rootfs.img
+```
+
+只需分享报告中的网口结果和相关错误，先检查是否包含隐私信息。分区镜像可能包含密码、密钥及个人配置，请留在本机。
+`stage=ready` 中的 `dsa_ports=5` 要求五个接口均有 `DEVTYPE=dsa`、绑定 `rtl8365mb-mdio`，且 `iflink` 指向本板的以太网控制器。
+`leases_present` 仅表示有租约文件内容。若只有 `early` 或没有报告，可能是系统没启动到采集阶段、根分区无法写入或读回了错误分区。
+USB 恢复模式无法代替早期内核串口日志。
+
 ## Go 构建版本
 
 NN6000、R68S、NSY-G68-PLUS 和 SystemReady 的 DIY2 在最后一次更新 feeds 后，

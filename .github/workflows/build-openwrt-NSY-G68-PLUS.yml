@@ -22,6 +22,10 @@ on:
         options:
           - dsa
           - switch
+      DSA_DIAG:
+        description: 'DSA diagnostics (ext4 artifact only, no Release)'
+        type: boolean
+        default: false
   schedule:
     - cron: "0 20 * * *"
 
@@ -39,6 +43,7 @@ env:
   TZ: Asia/Shanghai
   BOARD: g68-plus
   SWMODE: ${{ github.event.inputs.SWMODE || 'dsa' }}
+  DSA_DIAG: ${{ github.event_name == 'workflow_dispatch' && inputs.DSA_DIAG && 'true' || 'false' }}
 
 jobs:
   build:
@@ -46,6 +51,12 @@ jobs:
     if: ${{ github.event_name == 'schedule' || github.event.repository.owner.id == github.event.sender.id }}
 
     steps:
+      - name: Validate diagnostic mode
+        if: env.DSA_DIAG == 'true' && env.SWMODE != 'dsa'
+        run: |
+          echo "::error::DSA_DIAG requires SWMODE=dsa"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@main
         with:
@@ -68,7 +79,7 @@ jobs:
           python3-setuptools rsync swig unzip zlib1g-dev file wget \
           libpython3-dev python3 python3-pip python3-cryptography python3-docutils \
           python3-ply python3-pyelftools python3-requests python3-socks python3-unidecode \
-          clang llvm jq quilt
+          clang llvm jq quilt e2fsprogs
           sudo -E systemctl daemon-reload
           sudo -E apt-get -y autoremove --purge
           sudo -E apt-get clean
@@ -178,8 +189,36 @@ jobs:
         if: (!cancelled())
         run: df -hT
 
+      - name: Verify DSA diagnostic image
+        id: diag
+        if: env.DSA_DIAG == 'true' && steps.compile.outputs.status == 'success'
+        working-directory: /builder/openwrt/bin/targets/rockchip/armv8
+        run: |
+          shopt -s nullglob
+          images=(*-nsy_g68-plus-ext4-sysupgrade.img.gz)
+          if (( ${#images[@]} != 1 )); then
+            echo "::error::Expected exactly one G68-PLUS ext4 image"
+            exit 1
+          fi
+          out="$OPENWRT_PATH/g68-dsa-diag"
+          mkdir "$out"
+          mv "${images[0]}" "$out/g68-dsa-diag-ext4-sysupgrade.img.gz"
+          TMPDIR="$OPENWRT_PATH/tmp" bash "$GITHUB_WORKSPACE/.github/scripts/check-g68-diag.sh" \
+            "$out/g68-dsa-diag-ext4-sysupgrade.img.gz" > "$out/g68-dsa-diag-partition.txt"
+          cat "$out/g68-dsa-diag-partition.txt"
+
+      - name: Upload DSA diagnostic image
+        if: env.DSA_DIAG == 'true' && steps.diag.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: g68-dsa-diag
+          path: ${{ env.OPENWRT_PATH }}/g68-dsa-diag/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
       - name: Organize files
-        if: steps.compile.outputs.status == 'success'
+        if: env.DSA_DIAG == 'false' && steps.compile.outputs.status == 'success'
         run: |
           cd $OPENWRT_PATH/bin/targets/rockchip/armv8/
           mkdir -p $OPENWRT_PATH/release
@@ -189,7 +228,7 @@ jobs:
 
       - name: Generate release tag
         id: tag
-        if: ${{ env.UPLOAD_RELEASE == 'true' && steps.compile.outputs.status == 'success' && !cancelled() }}
+        if: ${{ env.DSA_DIAG == 'false' && env.UPLOAD_RELEASE == 'true' && steps.compile.outputs.status == 'success' && !cancelled() }}
         run: |
           echo "release_tag=${{ env.BOARD }}-$(date +"%Y.%m")" >> "$GITHUB_OUTPUT"
           echo "release_name=${{ env.BOARD }} $(date +"%Y.%m")" >> "$GITHUB_OUTPUT"
@@ -197,7 +236,7 @@ jobs:
 
       - name: Upload OpenWrt to Release
         uses: ncipollo/release-action@v1.20.0
-        if: ${{ steps.compile.outputs.status == 'success' && !cancelled() }}
+        if: ${{ env.DSA_DIAG == 'false' && steps.tag.outputs.status == 'success' && !cancelled() }}
         with:
           name: ${{ steps.tag.outputs.release_name }}
           allowUpdates: true

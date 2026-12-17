@@ -43,6 +43,7 @@ class NsySwitchModeTests(unittest.TestCase):
             setup + device + '\nprintf done > mode-done\n', encoding="utf-8")
         self.env = dict(os.environ)
         self.env.pop("SWMODE", None)
+        self.env.pop("DSA_DIAG", None)
 
     def copy_asset(self, name):
         dest = self.assets / "userpatches" / name
@@ -84,6 +85,31 @@ class NsySwitchModeTests(unittest.TestCase):
     def test_default_uses_dsa_in_active_build_tree(self):
         self.use_local_assets()
         self.assert_mode("dsa", self.run_setup())
+
+    def test_diagnostics_only_installed_for_explicit_dsa_debug_builds(self):
+        self.use_local_assets()
+        shutil.copytree(BOARD / "diagnostics", self.source / "diagnostics")
+        self.env["DSA_DIAG"] = "true"
+        self.assert_mode("dsa", self.run_setup())
+        files = self.build / "files"
+        link = files / "etc/rc.d/S19g68-dsa-diag"
+        init = files / "etc/init.d/g68-dsa-diag"
+        script = files / "usr/sbin/g68-dsa-diag"
+        self.assertEqual(link.resolve(strict=True), init.resolve())
+        for installed, suffix in ((init, "init"), (script, "sh")):
+            self.assertTrue(os.access(installed, os.X_OK))
+            self.assertEqual(installed.read_bytes(),
+                             (BOARD / f"diagnostics/g68-dsa-diag.{suffix}").read_bytes())
+        self.env["DSA_DIAG"] = "false"
+        self.assert_mode("dsa", self.run_setup())
+        self.assertFalse(any(os.path.lexists(f) for f in (link, init, script)))
+
+    def test_diagnostics_reject_switch_mode_and_missing_files(self):
+        self.use_local_assets()
+        self.env["DSA_DIAG"] = "true"
+        self.assertNotEqual(self.run_setup("switch").returncode, 0)
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertFalse((self.build / "mode-done").exists())
 
     def test_explicit_switch_uses_matching_active_files(self):
         self.use_local_assets()

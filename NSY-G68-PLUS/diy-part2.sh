@@ -11,6 +11,10 @@ echo $date_version > version
 
 # 交换机驱动模式: dsa 或 switch (默认 dsa)
 SWMODE="${SWMODE:-dsa}"
+if [[ "${DSA_DIAG:-false}" == true && "$SWMODE" != dsa ]]; then
+    echo "DSA_DIAG requires SWMODE=dsa" >&2
+    exit 1
+fi
 echo "========================================="
 echo "交换机驱动模式: ${SWMODE}"
 echo "========================================="
@@ -81,6 +85,16 @@ switch_config "${SCRIPT_DIR}/.config.${SWMODE}" \
               ".config" "${SWMODE}" || exit $?
 # board_detect 会执行 board.d 下的所有文件，模式模板不能留在运行目录。
 rm -f -- "${BOARD_NETWORK_DIR}/02_network.dsa" "${BOARD_NETWORK_DIR}/02_network.switch" || exit $?
+
+# Keep the diagnostic service out of normal builds, including reused build trees.
+if [[ "${DSA_DIAG:-false}" == true ]]; then
+    install -Dm755 "$SCRIPT_DIR/diagnostics/g68-dsa-diag.init" files/etc/init.d/g68-dsa-diag || exit $?
+    install -Dm755 "$SCRIPT_DIR/diagnostics/g68-dsa-diag.sh" files/usr/sbin/g68-dsa-diag || exit $?
+    mkdir -p files/etc/rc.d || exit $?
+    ln -sfn ../init.d/g68-dsa-diag files/etc/rc.d/S19g68-dsa-diag || exit $?
+else
+    rm -f -- files/etc/rc.d/S19g68-dsa-diag files/etc/init.d/g68-dsa-diag files/usr/sbin/g68-dsa-diag || exit $?
+fi
 
 # U-Boot Makefile 添加 G68-Plus 机型定义
 if [[ -f "package/boot/uboot-rockchip/Makefile" ]]; then
