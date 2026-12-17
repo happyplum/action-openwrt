@@ -15,9 +15,12 @@ ACTION = ROOT / ".github/actions/openwrt-cache/action.yml"
 
 
 class BuildCacheTests(unittest.TestCase):
-    FIRMWARE = {"NN6000": "firmware-squashfs-sysupgrade.bin",
-                "r68s": "firmware-sysupgrade.img.gz",
-                "SystemReady": "firmware-rootfs.tar.gz"}
+    FIRMWARE = {
+        "NN6000": ["firmware-squashfs-sysupgrade.bin"],
+        "r68s": ["firmware-lunzn_fastrhino-r68s-ext4-sysupgrade.img.gz",
+                 "firmware-lunzn_fastrhino-r68s-f2fs-sysupgrade.img.gz"],
+        "SystemReady": ["firmware-rootfs.tar.gz"],
+    }
 
     def cache_steps(self):
         steps = yaml.safe_load(ACTION.read_text())["runs"]["steps"]
@@ -51,7 +54,7 @@ class BuildCacheTests(unittest.TestCase):
         self.assertEqual(self.cache_steps()["Restore compiler results"]["with"]["path"],
                          "/builder/openwrt/.ccache")
         cache_paths = [".ccache", "dl"]
-        for board, firmware in self.FIRMWARE.items():
+        for board, images in self.FIRMWARE.items():
             workflow = (WORKFLOWS / f"build-openwrt-{board}.yml").read_text(encoding="utf-8")
             self.assertNotRegex(workflow, r"ln -s[^\n]*\.ccache")
             # The runner VM is discarded after the job, so nothing may delete build
@@ -65,8 +68,11 @@ class BuildCacheTests(unittest.TestCase):
                 for path in [*cache_paths, "build_dir"]:
                     (build / path).mkdir(parents=True)
                     (build / path / "entry").write_bytes(b"data")
-                (build / "bin/targets/target/subtarget").mkdir(parents=True)
-                (build / "bin/targets/target/subtarget" / firmware).write_bytes(b"firmware")
+                target = "rockchip/armv8" if board == "r68s" else "target/subtarget"
+                output = build / "bin/targets" / target
+                output.mkdir(parents=True)
+                for image in images:
+                    (output / image).write_bytes(b"firmware")
                 github_env, github_output = job / "env", job / "output"
                 script = clean.replace("${{ github.env }}", str(github_env)) \
                                 .replace("${{ github.output }}", str(github_output))
@@ -74,8 +80,9 @@ class BuildCacheTests(unittest.TestCase):
                 for path in [*cache_paths, "build_dir"]:
                     self.assertTrue((build / path / "entry").is_file(), path)
                 released = [p.name for p in (build / "output").iterdir()]
-                self.assertEqual(len(released), 1, released)
-                self.assertTrue(released[0].endswith(firmware), released)
+                self.assertEqual(len(released), len(images), released)
+                for image in images:
+                    self.assertTrue(any(name.endswith(image) for name in released), released)
                 self.assertIn(f"FIRMWARE={build / 'output'}", github_env.read_text())
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ("ccache", "gcc", "make", "tar")),
