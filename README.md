@@ -6,7 +6,7 @@
 
 ## 选择根文件系统
 
-NSY-G68-PLUS 和 R68S 的 ImmortalWrt 常规构建保留 ext4、SquashFS，另生成实验性
+NSY-G68-PLUS 和 R68S 的 ImmortalWrt 常规构建只生成 ext4 和实验性 F2FS 两种镜像。选择 F2FS 时下载
 `*-f2fs-sysupgrade.img.gz`。刷机前按机型和文件名选择，启动分区和分区布局不变，
 第二分区使用 F2FS，配置容量为 960 MiB。G68-PLUS 的 DSA 诊断包仍只提供 ext4。
 
