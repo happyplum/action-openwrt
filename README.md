@@ -1,10 +1,21 @@
 一个自用的 openwrt 打包仓库
 
-目前设备 r68s
-
 项目参考
 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt)
 [ophub/amlogic-s9xxx-openwrt](https://github.com/ophub/amlogic-s9xxx-openwrt)
+
+## 选择根文件系统
+
+NSY-G68-PLUS 和 R68S 的 ImmortalWrt 常规构建保留 ext4、SquashFS，另生成实验性
+`*-f2fs-sysupgrade.img.gz`。刷机前按机型和文件名选择，启动分区和分区布局不变，
+第二分区使用 F2FS，配置容量为 960 MiB。G68-PLUS 的 DSA 诊断包仍只提供 ext4。
+
+切换格式会重写根分区。先把配置、业务数据和可恢复的原固件备份到电脑。
+首次试用按整盘镜像刷写，启动后用 `grep " / " /proc/mounts` 确认根文件系统为 `f2fs`。
+自动扩容和保留配置升级尚未实机验证。不要对 F2FS 分区运行 ext4 扩容或修复工具。
+
+NN6000 v2 沿用 LibWrt 的 SquashFS 升级包。SystemReady 只生成 rootfs 压缩包，
+Ophub R68S 的磁盘格式由外部打包流程决定。
 
 ## NSY-G68-PLUS 交换机模式
 

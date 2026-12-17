@@ -51,7 +51,7 @@ jobs:
           sudo rm -f /swapfile /mnt/swapfile
           sudo -E apt-get -y update
           sudo -E apt-get -y purge azure-cli ghc* zulu* llvm* firefox google* dotnet* powershell openjdk* mongodb* moby* || true
-          sudo -E apt-get -y install $(curl -fsSL https://ophub.org/ubuntu2404-make-openwrt-depends)
+          sudo -E apt-get -y install f2fs-tools $(curl -fsSL https://ophub.org/ubuntu2404-make-openwrt-depends)
           sudo -E apt-get -y install $(curl -fsSL https://raw.githubusercontent.com/happyplum/amlogic-s9xxx-openwrt/main/ext-make-depends)
           sudo -E systemctl daemon-reload
           #sudo -E apt-get -y full-upgrade
@@ -118,6 +118,7 @@ jobs:
           chmod +x ${DIY_P2_SH}
           cd openwrt/
           ${{ github.workspace }}/${DIY_P2_SH} ${DEFAULT_IP}
+          bash "$GITHUB_WORKSPACE/.github/scripts/enable-rockchip-f2fs.sh"
 
       - name: Configure OpenWrt and restore build caches
         uses: ./.github/actions/openwrt-cache
@@ -143,6 +144,7 @@ jobs:
           cd openwrt/
           [[ -d "output" ]] || mkdir output
           # cp -f bin/targets/*/*/*rootfs.tar.gz output/
+          test -s bin/targets/rockchip/armv8/*-lunzn_fastrhino-r68s-f2fs-sysupgrade.img.gz
           cp -f bin/targets/*/*/*sysupgrade.img.gz output/
           (cd output && shopt -s nullglob && for f in *; do mv "$f" "$(date +"%Y%m%d")-$f"; done)
           echo "FIRMWARE=${PWD}/output" >> ${{ github.env }}
