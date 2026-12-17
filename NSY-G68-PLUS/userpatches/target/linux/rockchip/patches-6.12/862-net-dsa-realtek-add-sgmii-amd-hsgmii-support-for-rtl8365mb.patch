@@ -18,8 +18,8 @@ This was tested on RTL8367S (ver=0x00a0, opt=0x0001).
 Signed-off-by: Hauke Mehrtens <hauke@hauke-m.de>
 Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
 ---
- drivers/net/dsa/realtek/rtl8365mb.c | 549 +++++++++++++++++++++++++++-
- 1 file changed, 544 insertions(+), 5 deletions(-)
+ drivers/net/dsa/realtek/rtl8365mb.c | 604 +++++++++++++++++++++++++++-
+ 1 file changed, 599 insertions(+), 5 deletions(-)
 
 --- a/drivers/net/dsa/realtek/rtl8365mb.c
 +++ b/drivers/net/dsa/realtek/rtl8365mb.c
@@ -278,7 +278,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  enum rtl8365mb_phy_interface_mode {
  	RTL8365MB_PHY_INTERFACE_MODE_INVAL = 0,
  	RTL8365MB_PHY_INTERFACE_MODE_INTERNAL = BIT(0),
-@@ -1457,6 +1672,282 @@ rtl8365mb_get_tag_protocol(struct dsa_sw
+@@ -1457,6 +1672,337 @@ rtl8365mb_get_tag_protocol(struct dsa_sw
  	return DSA_TAG_PROTO_RTL8_4;
  }
  
@@ -351,77 +351,122 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
 +	return ret;
 +}
 +
-+static int rtl8365mb_ext_init_sgmii_fw(struct realtek_priv *priv)
++static int rtl8365mb_sgmii_fw_control(struct regmap *map, u32 reg,
++				      u32 mask, u32 value)
 +{
++	u32 status;
 +	int ret;
-+	int i;
 +
-+	ret = regmap_update_bits(priv->map, RTL8365MB_CHIP_RESET_REG,
-+				 RTL8365MB_CHIP_RESET_DW8051,
-+				 FIELD_PREP(RTL8365MB_CHIP_RESET_DW8051, 1));
++	ret = regmap_update_bits(map, reg, mask, value);
 +	if (ret)
 +		return ret;
 +
-+	ret = regmap_update_bits(priv->map, RTL8365MB_MISC_CFG0,
-+				 RTL8365MB_MISC_CFG0_DW8051_EN,
-+				 FIELD_PREP(RTL8365MB_MISC_CFG0_DW8051_EN, 1));
++	ret = regmap_read(map, reg, &status);
 +	if (ret)
 +		return ret;
 +
-+	ret = regmap_update_bits(priv->map, RTL8365MB_DW8051_RDY,
-+				 RTL8365MB_DW8051_RDY_ACS_IROM_EN,
-+				 FIELD_PREP(RTL8365MB_DW8051_RDY_ACS_IROM_EN, 1));
++	return (status & mask) == value ? 0 : -EIO;
++}
++
++static int rtl8365mb_sgmii_fw_load(struct regmap *map)
++{
++	int ret, i;
++
++	ret = rtl8365mb_sgmii_fw_control(map, RTL8365MB_CHIP_RESET_REG,
++					 RTL8365MB_CHIP_RESET_DW8051,
++					 RTL8365MB_CHIP_RESET_DW8051);
 +	if (ret)
 +		return ret;
 +
-+	ret = regmap_update_bits(priv->map, RTL8365MB_DW8051_RDY,
-+				 RTL8365MB_DW8051_RDY_IROM_MSB,
-+				 FIELD_PREP(RTL8365MB_DW8051_RDY_IROM_MSB, 0));
++	ret = rtl8365mb_sgmii_fw_control(map, RTL8365MB_MISC_CFG0,
++					 RTL8365MB_MISC_CFG0_DW8051_EN,
++					 RTL8365MB_MISC_CFG0_DW8051_EN);
++	if (ret)
++		return ret;
++
++	/* Select the low IROM bank and open the programming window together. */
++	ret = rtl8365mb_sgmii_fw_control(map, RTL8365MB_DW8051_RDY,
++					 RTL8365MB_DW8051_RDY_IROM_MSB |
++					 RTL8365MB_DW8051_RDY_ACS_IROM_EN,
++					 RTL8365MB_DW8051_RDY_ACS_IROM_EN);
 +	if (ret)
 +		return ret;
 +
 +	for (i = 0; i < sizeof(rtl8365mb_sgmii_init); i++) {
-+		ret = regmap_write(priv->map, 0xE000 + i, rtl8365mb_sgmii_init[i]);
++		ret = regmap_write(map, 0xE000 + i, rtl8365mb_sgmii_init[i]);
 +		if (ret)
 +			return ret;
 +	}
 +
-+	ret = regmap_update_bits(priv->map, RTL8365MB_DW8051_RDY,
-+				 RTL8365MB_DW8051_RDY_IROM_MSB,
-+				 FIELD_PREP(RTL8365MB_DW8051_RDY_IROM_MSB, 0));
++	ret = rtl8365mb_sgmii_fw_control(map, RTL8365MB_DW8051_RDY,
++					 RTL8365MB_DW8051_RDY_ACS_IROM_EN, 0);
 +	if (ret)
 +		return ret;
 +
-+	ret = regmap_update_bits(priv->map, RTL8365MB_DW8051_RDY,
-+				 RTL8365MB_DW8051_RDY_ACS_IROM_EN,
-+				 FIELD_PREP(RTL8365MB_DW8051_RDY_ACS_IROM_EN, 0));
-+	if (ret)
-+		return ret;
-+
-+	ret = regmap_update_bits(priv->map, RTL8365MB_CHIP_RESET_REG,
-+				 RTL8365MB_CHIP_RESET_DW8051,
-+				 FIELD_PREP(RTL8365MB_CHIP_RESET_DW8051, 0));
-+
-+	return ret;
++	return rtl8365mb_sgmii_fw_control(map, RTL8365MB_CHIP_RESET_REG,
++					  RTL8365MB_CHIP_RESET_DW8051, 0);
 +}
 +
-+static int rtl8365mb_get_chip_option(struct regmap *map, u32 *id)
++static int rtl8365mb_ext_init_sgmii_fw(struct realtek_priv *priv)
 +{
-+	int ret;
++	struct regmap *map = priv->map_nolock;
++	int first_error = 0;
++	int ret, reset, close, attempt, cleanup;
 +
-+	ret = regmap_write(map, RTL8365MB_MAGIC_OPT_REG, RTL8365MB_MAGIC_VALUE);
++	rtl83xx_lock(priv);
++	for (attempt = 0; attempt < 2; attempt++) {
++		ret = rtl8365mb_sgmii_fw_load(map);
++		if (!ret)
++			break;
++		if (!first_error)
++			first_error = ret;
++
++		/* A failed write may have taken effect. Never run a partial image.
++		 * Try both cleanup operations even when the first one fails.
++		 */
++		for (cleanup = 0; cleanup < 2; cleanup++) {
++			reset = rtl8365mb_sgmii_fw_control(map, RTL8365MB_CHIP_RESET_REG,
++							  RTL8365MB_CHIP_RESET_DW8051,
++							  RTL8365MB_CHIP_RESET_DW8051);
++			close = rtl8365mb_sgmii_fw_control(map, RTL8365MB_DW8051_RDY,
++							  RTL8365MB_DW8051_RDY_ACS_IROM_EN, 0);
++			if (!reset && !close)
++				break;
++		}
++		if (reset || close) {
++			dev_err(priv->dev, "failed to stop SGMII firmware download: %d\n",
++				reset ?: close);
++			break;
++		}
++	}
++	rtl83xx_unlock(priv);
++
 +	if (ret)
-+		return ret;
++		dev_err(priv->dev, "SGMII firmware download failed: %d\n", ret);
++	return ret ? first_error : 0;
++}
 +
-+	ret = regmap_read(map, RTL8365MB_CHIP_OPTION_REG, id);
-+	if (ret)
-+		return ret;
++static int rtl8365mb_get_chip_option(struct realtek_priv *priv, u32 *id)
++{
++	int ret, err, attempt;
 +
-+	ret = regmap_write(map, RTL8365MB_MAGIC_OPT_REG, 0);
-+	if (ret)
-+		return ret;
++	rtl83xx_lock(priv);
++	ret = regmap_write(priv->map_nolock, RTL8365MB_MAGIC_OPT_REG,
++			   RTL8365MB_MAGIC_VALUE);
++	if (!ret)
++		ret = regmap_read(priv->map_nolock, RTL8365MB_CHIP_OPTION_REG, id);
 +
-+	return 0;
++	/* Even a failed unlock write may have reached the switch. */
++	for (attempt = 0; attempt < 2; attempt++) {
++		err = regmap_write(priv->map_nolock, RTL8365MB_MAGIC_OPT_REG, 0);
++		if (!err)
++			break;
++	}
++	rtl83xx_unlock(priv);
++	if (err)
++		dev_err(priv->dev, "failed to clear chip option key: %d\n", err);
++
++	return ret ?: err;
 +}
 +
 +static int rtl8365mb_ext_init_sgmii(struct realtek_priv *priv, int port, phy_interface_t interface)
@@ -444,7 +489,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
 +	if (extint->id != 1)
 +		return -EINVAL;
 +
-+	ret = rtl8365mb_get_chip_option(priv->map, &chip_option);
++	ret = rtl8365mb_get_chip_option(priv, &chip_option);
 +	if (ret)
 +		return ret;
 +
@@ -526,7 +571,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
 +{
 +	u32 running;
 +	u32 regValue;
-+	int ret;
++	int ret, err, attempt;
 +
 +	ret = regmap_read(priv->map, RTL8365MB_MISC_CFG0, &running);
 +	if (ret)
@@ -534,15 +579,14 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
 +
 +	if (running & RTL8365MB_MISC_CFG0_DW8051_EN) {
 +		ret = regmap_update_bits(priv->map, RTL8365MB_MISC_CFG0,
-+					 RTL8365MB_MISC_CFG0_DW8051_EN,
-+					 FIELD_PREP(RTL8365MB_MISC_CFG0_DW8051_EN, 0));
++					 RTL8365MB_MISC_CFG0_DW8051_EN, 0);
 +		if (ret)
-+			return ret;
++			goto restore;
 +	}
 +
 +	ret = rtl8365mb_sds_indacs_read(priv, 0x0002, &regValue);
 +	if (ret)
-+		return ret;
++		goto restore;
 +
 +	if (state)
 +		regValue |= 0x0200;
@@ -551,17 +595,28 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
 +	regValue |= 0x0100;
 +
 +	ret = rtl8365mb_sds_indacs_write(priv, 0x0002, regValue);
-+	if (ret)
++restore:
++	if (!(running & RTL8365MB_MISC_CFG0_DW8051_EN))
 +		return ret;
-+	return regmap_update_bits(priv->map, RTL8365MB_MISC_CFG0,
-+				  RTL8365MB_MISC_CFG0_DW8051_EN,
-+				  FIELD_PREP(RTL8365MB_MISC_CFG0_DW8051_EN, 1));
++
++	/* Retry once on a transient MDIO error, including a failed pause. */
++	for (attempt = 0; attempt < 2; attempt++) {
++		err = regmap_update_bits(priv->map, RTL8365MB_MISC_CFG0,
++					 RTL8365MB_MISC_CFG0_DW8051_EN,
++					 RTL8365MB_MISC_CFG0_DW8051_EN);
++		if (!err)
++			break;
++	}
++	if (err)
++		dev_err(priv->dev, "failed to restart SGMII 8051: %d\n", err);
++
++	return ret ?: err;
 +}
 +
  static int rtl8365mb_ext_config_rgmii(struct realtek_priv *priv, int port,
  				      phy_interface_t interface)
  {
-@@ -1540,6 +2031,7 @@ static int rtl8365mb_ext_config_rgmii(st
+@@ -1540,6 +2086,7 @@ static int rtl8365mb_ext_config_rgmii(st
  }
  
  static int rtl8365mb_ext_config_forcemode(struct realtek_priv *priv, int port,
@@ -569,7 +624,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  					  bool link, int speed, int duplex,
  					  bool tx_pause, bool rx_pause)
  {
-@@ -1562,7 +2054,7 @@ static int rtl8365mb_ext_config_forcemod
+@@ -1562,7 +2109,7 @@ static int rtl8365mb_ext_config_forcemod
  		r_rx_pause = rx_pause ? 1 : 0;
  		r_tx_pause = tx_pause ? 1 : 0;
  
@@ -578,7 +633,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  			r_speed = RTL8365MB_PORT_SPEED_1000M;
  		} else if (speed == SPEED_100) {
  			r_speed = RTL8365MB_PORT_SPEED_100M;
-@@ -1592,6 +2084,25 @@ static int rtl8365mb_ext_config_forcemod
+@@ -1592,6 +2139,25 @@ static int rtl8365mb_ext_config_forcemod
  		r_duplex = 0;
  	}
  
@@ -604,7 +659,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  	val = FIELD_PREP(RTL8365MB_DIGITAL_INTERFACE_FORCE_EN_MASK, 1) |
  	      FIELD_PREP(RTL8365MB_DIGITAL_INTERFACE_FORCE_TXPAUSE_MASK,
  			 r_tx_pause) |
-@@ -1638,6 +2149,14 @@ static void rtl8365mb_phylink_get_caps(s
+@@ -1638,6 +2204,14 @@ static void rtl8365mb_phylink_get_caps(s
  
  	if (extint->supported_interfaces & RTL8365MB_PHY_INTERFACE_MODE_RGMII)
  		phy_interface_set_rgmii(config->supported_interfaces);
@@ -619,7 +674,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  }
  
  static void rtl8365mb_phylink_mac_config(struct phylink_config *config,
-@@ -1663,6 +2182,20 @@ static void rtl8365mb_phylink_mac_config
+@@ -1663,6 +2237,20 @@ static void rtl8365mb_phylink_mac_config
  				"failed to configure RGMII mode on port %d: %d\n",
  				port, ret);
  		return;
@@ -640,7 +695,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  	}
  
  	/* TODO: Implement MII and RMII modes, which the RTL8365MB-VC also
-@@ -1685,8 +2218,11 @@ static void rtl8365mb_phylink_mac_link_d
+@@ -1685,8 +2273,11 @@ static void rtl8365mb_phylink_mac_link_d
  	p = &mb->ports[port];
  	cancel_delayed_work_sync(&p->mib_work);
  
@@ -654,7 +709,7 @@ Signed-off-by: Schneider Azima <Schneider-Azima12@protonmail.com>
  						     false, false);
  		if (ret)
  			dev_err(priv->dev,
-@@ -1715,8 +2251,11 @@ static void rtl8365mb_phylink_mac_link_u
+@@ -1715,8 +2306,11 @@ static void rtl8365mb_phylink_mac_link_u
  	p = &mb->ports[port];
  	schedule_delayed_work(&p->mib_work, 0);
  

@@ -16,7 +16,8 @@ class SgmiiTests(unittest.TestCase):
         added = "\n".join(line[1:] for line in PATCH.read_text().splitlines()
                           if line.startswith("+") and not line.startswith("+++"))
         functions = []
-        for name in ("sds_poll_busy", "sds_indacs_write", "sds_indacs_read", "get_chip_option",
+        for name in ("sds_poll_busy", "sds_indacs_write", "sds_indacs_read",
+                     "sgmii_fw_control", "sgmii_fw_load", "ext_init_sgmii_fw", "get_chip_option",
                      "ext_init_sgmii", "ext_sgmii_nway"):
             start = added.index("static int rtl8365mb_" + name + "(")
             end = added.index("\n}", start) + 2
@@ -25,6 +26,8 @@ class SgmiiTests(unittest.TestCase):
         tables = tables[:tables.index("static int rtl8365mb_sds_poll_busy")]
         defines = "\n".join(re.findall(r"^#define[^\n]+", added, re.M))
         fixture = (ROOT / "tests/fixtures/rtl8367s_sgmii.c").read_text()
+        start = added.index("static const u8 rtl8365mb_sgmii_init[")
+        fixture = fixture.replace("/* FIRMWARE */", added[start:added.index("};", start) + 2])
         source = fixture.replace("/* PATCH_CODE */", defines + "\n" + tables + "\n" + "\n".join(functions))
         (ROOT / ".tmp").mkdir(exist_ok=True)
         cls.temp = tempfile.TemporaryDirectory(dir=ROOT / ".tmp")
@@ -45,6 +48,15 @@ class SgmiiTests(unittest.TestCase):
     def test_extint_register_selection(self):
         self.run_case("extint")
 
+    def test_firmware_retries_from_start_at_every_io_boundary(self):
+        self.run_case("fw-retry")
+
+    def test_firmware_persistent_failure_holds_reset_and_closes_window(self):
+        self.run_case("fw-failure")
+
+    def test_firmware_verifies_control_changes_and_reports_cleanup_errors(self):
+        self.run_case("fw-control")
+
     def test_indirect_read_preserves_data(self):
         self.run_case("read")
 
@@ -59,6 +71,18 @@ class SgmiiTests(unittest.TestCase):
 
     def test_nway_running_read_error(self):
         self.run_case("nway-error")
+
+    def test_nway_restores_running_controller_after_io_errors(self):
+        self.run_case("nway-restore")
+
+    def test_nway_keeps_stopped_controller_stopped(self):
+        self.run_case("nway-stopped")
+
+    def test_chip_option_key_cleared_after_unlock_or_read_errors(self):
+        self.run_case("option-error")
+
+    def test_cleanup_retries_once_and_preserves_original_error(self):
+        self.run_case("cleanup")
 
     def test_nway_preserves_other_bits(self):
         self.run_case("nway")
