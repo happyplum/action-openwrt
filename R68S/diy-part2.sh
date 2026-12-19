@@ -103,6 +103,19 @@ git clone --depth=1 -b v5 --single-branch https://github.com/sbwml/luci-app-mosd
 # git apply ../config/patches/{0001*,0002*}.patch --directory=feeds/luci
 #
 # ------------------------------- Other ends -------------------------------
+# pine64-img needs the combined Rockchip image, not the inherited raw u-boot.bin.
+uboot_mk=package/boot/uboot-rockchip/Makefile
+r68s_range='/^define U-Boot\/fastrhino-r68s-rk3568$/,/^endef$/'
+r68s_block=$(sed -n "${r68s_range}p" "$uboot_mk") || exit 1
+if [[ "$r68s_block" != *'$(U-Boot/rk3568/Default)'* || "$r68s_block" != *$'\nendef' || "$r68s_block" == *$'\ndefine '* ]]; then
+    echo "Cannot locate R68S U-Boot definition in $uboot_mk" >&2
+    exit 1
+fi
+if [[ "$r68s_block" != *$'\n  UBOOT_IMAGE:=u-boot-rockchip.bin\n'* ]]; then
+    sed -i "${r68s_range}{ /^endef$/i\\  UBOOT_IMAGE:=u-boot-rockchip.bin
+    }" "$uboot_mk" || exit 1
+fi
+
 bash "$(dirname "${BASH_SOURCE[0]}")/../pin-golang.sh" || exit $?
 ./scripts/feeds install -a
 
